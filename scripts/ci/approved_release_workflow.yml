@@ -1,49 +1,29 @@
 name: Release
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Existing release tag to rebuild artifacts for (e.g. v0.2.0). Leave empty to trigger release-please only."
-        required: false
+        description: "Existing published release tag to rebuild artifacts for (e.g. v0.2.0)."
+        required: true
         default: ""
       release_version:
-        description: "Version for tag_name without the v prefix (e.g. 0.2.0). Required when tag_name is set."
+        description: "Version for tag_name without the v prefix (e.g. 0.2.0). Derived from tag_name when empty."
         required: false
         default: ""
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ github.event_name == 'workflow_dispatch' && inputs.tag_name && format('-{0}', inputs.tag_name) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag_name }}
+  cancel-in-progress: false
 
 permissions: {}
 
 jobs:
-  release-please:
-    runs-on: ubuntu-latest
-    if: github.ref_type == 'branch' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
-      pull-requests: write
-    outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: googleapis/release-please-action@8b8fd2cc23b2e18957157a9d923d75aa0c6f6ad5 # v4
-        id: release
-        with:
-          token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
-
   decide:
     runs-on: ubuntu-latest
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
     permissions: {}
     outputs:
       tag_name: ${{ steps.decide.outputs.tag_name }}
@@ -52,7 +32,7 @@ jobs:
       - name: Validate and resolve version info
         id: decide
         env:
-          TAG_NAME: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
+          TAG_NAME: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag_name }}
           RELEASE_VERSION: ${{ inputs.release_version }}
         shell: bash
         run: |
@@ -75,7 +55,7 @@ jobs:
 
   validate-release-version:
     needs: [decide]
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -106,7 +86,7 @@ jobs:
 
   verify-release-source:
     needs: [decide, validate-release-version]
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -127,23 +107,34 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          resolve_tag_commit() {
+            TAG_OBJECT=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME")
+            TAG_TYPE=$(jq -r '.object.type' <<< "$TAG_OBJECT")
+            TAG_SHA=$(jq -r '.object.sha' <<< "$TAG_OBJECT")
+            if [ "$TAG_TYPE" = "tag" ]; then
+              TAG_OBJECT=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$TAG_SHA")
+              TAG_TYPE=$(jq -r '.object.type' <<< "$TAG_OBJECT")
+              TAG_SHA=$(jq -r '.object.sha' <<< "$TAG_OBJECT")
+            fi
+            test "$TAG_TYPE" = "commit"
+            printf '%s\n' "$TAG_SHA"
+          }
           SOURCE_SHA=$(git rev-parse HEAD)
-          TAG_TYPE=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME" --jq '.object.type')
-          TAG_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME" --jq '.object.sha')
-          if [ "$TAG_TYPE" != "commit" ] || [ "$TAG_SHA" != "$SOURCE_SHA" ]; then
-            echo "::error::refs/tags/$TAG_NAME does not resolve directly to the checked-out source"
+          TAG_SHA=$(resolve_tag_commit)
+          if [ "$TAG_SHA" != "$SOURCE_SHA" ]; then
+            echo "::error::refs/tags/$TAG_NAME does not resolve to the checked-out source commit"
             exit 1
           fi
-          RELEASE_TARGET=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG_NAME" --jq '.target_commitish')
-          if [ "$RELEASE_TARGET" != "$SOURCE_SHA" ]; then
-            echo "::error::release target does not match tag source"
+          RELEASE_TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG_NAME" --jq '.tag_name')
+          if [ "$RELEASE_TAG" != "$TAG_NAME" ]; then
+            echo "::error::published release does not match tag $TAG_NAME"
             exit 1
           fi
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
 
   build-binary:
     needs: [decide, validate-release-version, verify-release-source]
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -212,7 +203,7 @@ jobs:
   build:
     name: Build wheel and sdist once
     needs: [decide, validate-release-version, verify-release-source]
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -275,7 +266,7 @@ jobs:
 
   publish:
     needs: [decide, validate-release-version, verify-release-source, build]
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -306,10 +297,22 @@ jobs:
           test "$BUILD_SOURCE_SHA" = "$VERIFIED_SOURCE_SHA"
           test -n "$ARTIFACT_ID"
           [[ "$ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
-          TAG_SOURCE=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME" --jq '.object.sha')
-          RELEASE_TARGET=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG_NAME" --jq '.target_commitish')
+          resolve_tag_commit() {
+            TAG_OBJECT=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME")
+            TAG_TYPE=$(jq -r '.object.type' <<< "$TAG_OBJECT")
+            TAG_SHA=$(jq -r '.object.sha' <<< "$TAG_OBJECT")
+            if [ "$TAG_TYPE" = "tag" ]; then
+              TAG_OBJECT=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$TAG_SHA")
+              TAG_TYPE=$(jq -r '.object.type' <<< "$TAG_OBJECT")
+              TAG_SHA=$(jq -r '.object.sha' <<< "$TAG_OBJECT")
+            fi
+            test "$TAG_TYPE" = "commit"
+            printf '%s\n' "$TAG_SHA"
+          }
+          TAG_SOURCE=$(resolve_tag_commit)
+          RELEASE_TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG_NAME" --jq '.tag_name')
           test "$TAG_SOURCE" = "$VERIFIED_SOURCE_SHA"
-          test "$RELEASE_TARGET" = "$VERIFIED_SOURCE_SHA"
+          test "$RELEASE_TAG" = "$TAG_NAME"
           test "$(find dist -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 1
           test "$(find dist -maxdepth 1 -type f -name '*.tar.gz' | wc -l)" -eq 1
           test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 2
@@ -322,7 +325,7 @@ jobs:
 
   attach-release-assets:
     needs: [decide, validate-release-version, verify-release-source, build, build-binary]
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -364,10 +367,22 @@ jobs:
           test "$BUILD_SOURCE_SHA" = "$VERIFIED_SOURCE_SHA"
           test -n "$ARTIFACT_ID"
           [[ "$ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
-          TAG_SOURCE=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME" --jq '.object.sha')
-          RELEASE_TARGET=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG_NAME" --jq '.target_commitish')
+          resolve_tag_commit() {
+            TAG_OBJECT=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME")
+            TAG_TYPE=$(jq -r '.object.type' <<< "$TAG_OBJECT")
+            TAG_SHA=$(jq -r '.object.sha' <<< "$TAG_OBJECT")
+            if [ "$TAG_TYPE" = "tag" ]; then
+              TAG_OBJECT=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$TAG_SHA")
+              TAG_TYPE=$(jq -r '.object.type' <<< "$TAG_OBJECT")
+              TAG_SHA=$(jq -r '.object.sha' <<< "$TAG_OBJECT")
+            fi
+            test "$TAG_TYPE" = "commit"
+            printf '%s\n' "$TAG_SHA"
+          }
+          TAG_SOURCE=$(resolve_tag_commit)
+          RELEASE_TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG_NAME" --jq '.tag_name')
           test "$TAG_SOURCE" = "$VERIFIED_SOURCE_SHA"
-          test "$RELEASE_TARGET" = "$VERIFIED_SOURCE_SHA"
+          test "$RELEASE_TAG" = "$TAG_NAME"
           test "$(find release-assets -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 1
           test "$(find release-assets -maxdepth 1 -type f -name '*.tar.gz' | wc -l)" -eq 4
           test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 5
@@ -380,11 +395,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG_SOURCE=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME" --jq '.object.sha')
+          resolve_tag_commit() {
+            TAG_OBJECT=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME")
+            TAG_TYPE=$(jq -r '.object.type' <<< "$TAG_OBJECT")
+            TAG_SHA=$(jq -r '.object.sha' <<< "$TAG_OBJECT")
+            if [ "$TAG_TYPE" = "tag" ]; then
+              TAG_OBJECT=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$TAG_SHA")
+              TAG_TYPE=$(jq -r '.object.type' <<< "$TAG_OBJECT")
+              TAG_SHA=$(jq -r '.object.sha' <<< "$TAG_OBJECT")
+            fi
+            test "$TAG_TYPE" = "commit"
+            printf '%s\n' "$TAG_SHA"
+          }
+          TAG_SOURCE=$(resolve_tag_commit)
           RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG_NAME" --jq '.id')
-          RELEASE_TARGET=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG_NAME" --jq '.target_commitish')
+          RELEASE_TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG_NAME" --jq '.tag_name')
           test "$TAG_SOURCE" = "$VERIFIED_SOURCE_SHA"
-          test "$RELEASE_TARGET" = "$VERIFIED_SOURCE_SHA"
+          test "$RELEASE_TAG" = "$TAG_NAME"
           EXISTING=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" --jq '.[].name')
           for asset in release-assets/*; do
             name=$(basename "$asset")

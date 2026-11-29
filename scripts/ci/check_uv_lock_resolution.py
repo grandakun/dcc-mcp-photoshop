@@ -1,18 +1,13 @@
 """Check that uv.lock still resolves the committed dependency metadata.
 
-`uv lock --check` treats the editable root's own `version` as part of the lock,
-so it reports "needs to be updated" whenever `project.version` moves. That is
-exactly what release-please does on every release PR: it bumps
-`pyproject.toml`, `src/dcc_mcp_photoshop/__version__.py`,
-`.release-please-manifest.json` and the changelog, but never regenerates
-`uv.lock`. The root version is pure metadata -- it is not an input to
-resolution -- so a release PR legitimately carries a one-field drift there.
+`uv lock --check` treats the editable root's own `version` as part of the lock.
+Manual releases update `pyproject.toml`, `src/dcc_mcp_photoshop/__version__.py`,
+and `uv.lock` together before tagging.
 
-This script keeps `uv lock --check` meaningful across those releases: it copies
-the project to a scratch directory, normalises *only* the editable root version
-to match `pyproject.toml`, and then lets uv verify that every resolved
-dependency still matches. Real drift -- a changed pin, a new dependency, an
-edited `requires-python` -- still fails, because none of those are normalised.
+This script copies the project to a scratch directory and lets uv verify that
+the checked-in lock resolves the current dependency metadata. A drift between
+`project.version` and the editable root version, a changed pin, a new
+dependency, or an edited `requires-python` fails closed.
 
 A normalisation that cannot find the field it expects is a hard failure rather
 than a silent pass, so a future uv format change cannot quietly downgrade this
@@ -113,20 +108,28 @@ def normalise_root_version(lock_text: str, version: str) -> str:
     return normalised
 
 
+def _uv_command() -> list[str]:
+    uv_executable = shutil.which("uv")
+    if uv_executable is not None:
+        return [uv_executable]
+    if importlib.util.find_spec("uv") is not None:
+        return [sys.executable, "-m", "uv"]
+    raise ValueError("uv is not installed as an executable or importable module")
+
+
 def check(root: Path) -> tuple[int, str]:
     version = _project_version(root)
     lock_text = (root / "uv.lock").read_text(encoding="utf-8")
-    normalised = normalise_root_version(lock_text, version)
+    _name, locked_version = _editable_root_version(lock_text)
+    if locked_version != version:
+        raise ValueError(f"uv.lock editable root version {locked_version!r} != pyproject.toml {version!r}")
 
     with tempfile.TemporaryDirectory(prefix="uv-lock-resolution-") as temporary:
         scratch = Path(temporary) / "project"
         shutil.copytree(root, scratch, ignore=shutil.ignore_patterns(*SCRATCH_EXCLUSIONS))
-        if normalised != lock_text:
-            # Write bytes so the scratch lock keeps LF endings on every platform.
-            (scratch / "uv.lock").write_bytes(normalised.encode("utf-8"))
 
         completed = subprocess.run(
-            [sys.executable, "-m", "uv", "lock", "--check", "--project", str(scratch)],
+            [*_uv_command(), "lock", "--check", "--project", str(scratch)],
             cwd=str(scratch),
             capture_output=True,
             text=True,
@@ -138,10 +141,6 @@ def check(root: Path) -> tuple[int, str]:
 
 
 def main() -> int:
-    if importlib.util.find_spec("uv") is None:
-        print("uv lock resolution check failed: uv is not importable (pip install uv)", file=sys.stderr)
-        return 1
-
     try:
         returncode, output = check(ROOT)
     except ValueError as exc:

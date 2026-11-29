@@ -2330,6 +2330,75 @@ def test_windows_probe_quotes_a_host_path_containing_an_apostrophe(tmp_path: Pat
     assert "'" + str(host.resolve()).replace("'", "''") + "'" in commands[0][-1]
 
 
+def test_windows_probe_uses_only_the_windows_powershell_module_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.name != "nt":
+        pytest.skip("Windows PowerShell module discovery is Windows-only")
+
+    from dcc_mcp_photoshop.install_discovery import attest_photoshop_executable
+
+    system_root = os.environ.get("SystemRoot", r"C:\Windows")
+    monkeypatch.setenv("PSModulePath", r"C:\Program Files\PowerShell\7\Modules")
+
+    host = tmp_path / "Adobe Photoshop 2024" / "Photoshop.exe"
+    host.parent.mkdir(parents=True)
+    host.write_bytes(b"signed-product-bytes")
+    runner_environments: list[dict[str, str]] = []
+
+    def recording_probe(command, **kwargs):
+        runner_environments.append(dict(kwargs["env"]))
+        return subprocess.CompletedProcess(
+            command,
+            0,
+            json.dumps(
+                {
+                    "status": "Valid",
+                    "subject": "CN=Adobe Inc., O=Adobe Inc., C=US",
+                    "company": "Adobe Inc.",
+                    "product": "Adobe Photoshop",
+                    "product_version": "26.4.0.0",
+                }
+            ),
+            "",
+        )
+
+    attest_photoshop_executable(host, platform_name="Windows", runner=recording_probe)
+
+    expected = str(
+        Path(system_root) / "System32" / "WindowsPowerShell" / "v1.0" / "Modules"
+    )
+    assert runner_environments[0]["PSModulePath"] == expected
+
+
+def test_windows_platform_key_uses_sysconfig_when_machine_is_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import platform
+    import sysconfig
+
+    from dcc_mcp_photoshop.install_planning import _adobepy_platform_key
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(platform, "machine", lambda: "")
+    monkeypatch.setattr(sysconfig, "get_platform", lambda: "win-amd64")
+
+    assert _adobepy_platform_key() == "windows-x64"
+
+
+def test_same_path_accepts_windows_extended_path_prefix(tmp_path: Path) -> None:
+    if os.name != "nt":
+        pytest.skip("extended path prefixes are Windows-only")
+
+    from dcc_mcp_photoshop.install_verification import _same_path
+
+    regular = tmp_path / "broker.exe"
+    regular.write_bytes(b"broker")
+    extended = Path(f"\\\\?\\{regular}")
+
+    assert _same_path(regular, extended)
+
+
 def test_windows_probe_runs_a_real_powershell_with_the_host_path(tmp_path: Path) -> None:
     """Exercise the real probe end to end so argument-passing regressions cannot hide behind doubles."""
     if os.name != "nt":
@@ -2337,7 +2406,12 @@ def test_windows_probe_runs_a_real_powershell_with_the_host_path(tmp_path: Path)
 
     from dcc_mcp_photoshop.install_discovery import _windows_host_identity
 
-    control_target = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "notepad.exe"
+    system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    control_target = system_root / "System32" / "notepad.exe"
+    control_env = os.environ.copy()
+    control_env["PSModulePath"] = str(
+        system_root / "System32" / "WindowsPowerShell" / "v1.0" / "Modules"
+    )
     try:
         control = subprocess.run(
             [
@@ -2350,6 +2424,7 @@ def test_windows_probe_runs_a_real_powershell_with_the_host_path(tmp_path: Path)
             capture_output=True,
             text=True,
             timeout=30,
+            env=control_env,
         )
     except (OSError, subprocess.SubprocessError):
         control = None
@@ -2361,9 +2436,15 @@ def test_windows_probe_runs_a_real_powershell_with_the_host_path(tmp_path: Path)
     host.write_bytes(b"signed-product-bytes")
     commands: list[list[str]] = []
 
-    def live_runner(command, **_kwargs):
+    def live_runner(command, **kwargs):
         commands.append(list(command))
-        return subprocess.run(command, capture_output=True, text=True, timeout=30)
+        return subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=kwargs.get("env"),
+        )
 
     _identity, reason = _windows_host_identity(host, live_runner)
 

@@ -37,6 +37,16 @@ def _same_path(left: Any, right: Any) -> bool:
         return False
     if not _bounded_text(left_text, 4_096) or not _bounded_text(right_text, 4_096):
         return False
+    if os.name == "nt":
+        def strip_extended_prefix(value: str) -> str:
+            if value.startswith("\\\\?\\UNC\\"):
+                return "\\\\" + value[8:]
+            if value.startswith("\\\\?\\"):
+                return value[4:]
+            return value
+
+        left_text = strip_extended_prefix(left_text)
+        right_text = strip_extended_prefix(right_text)
     try:
         return os.path.normcase(str(Path(left_text).resolve())) == os.path.normcase(str(Path(right_text).resolve()))
     except (OSError, TypeError, ValueError):

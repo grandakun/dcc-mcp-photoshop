@@ -107,6 +107,7 @@ def _windows_host_identity(
         "product_version=[string]$f.ProductVersion}|ConvertTo-Json -Compress"
     )
     powershell = "powershell.exe"
+    probe_env = None
     if platform.system() == "Windows":
         system_root = os.environ.get("SystemRoot")
         if not system_root:
@@ -115,6 +116,10 @@ def _windows_host_identity(
         if not trusted_powershell.is_file() or path_uses_link(trusted_powershell):
             return None, "no trusted Windows PowerShell host was found"
         powershell = str(trusted_powershell)
+        probe_env = os.environ.copy()
+        probe_env["PSModulePath"] = str(
+            Path(system_root) / "System32" / "WindowsPowerShell" / "v1.0" / "Modules"
+        )
     try:
         # The host path is inlined into the command text: `powershell -Command <script> <arg>`
         # does not populate `$args`, so a trailing argument would be executed as its own
@@ -130,6 +135,7 @@ def _windows_host_identity(
             capture_output=True,
             text=True,
             timeout=15,
+            env=probe_env,
         )
     except (OSError, subprocess.SubprocessError):
         return None, "the Authenticode probe could not be executed"

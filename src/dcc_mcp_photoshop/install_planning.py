@@ -9,6 +9,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import sysconfig
 import time
 from pathlib import Path
 from typing import Any
@@ -106,7 +107,9 @@ _ADOBEPY_CLI_RELEASES = {
 
 def _adobepy_platform_key() -> str | None:
     machine = platform.machine().casefold()
-    if os.name == "nt" and machine in {"amd64", "x86_64"}:
+    if os.name == "nt" and not machine:
+        machine = sysconfig.get_platform().casefold()
+    if os.name == "nt" and machine in {"amd64", "x86_64", "win-amd64"}:
         return "windows-x64"
     return None
 

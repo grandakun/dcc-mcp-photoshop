@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/grandakun/dcc-mcp-photoshop#readme
+    about: Read the installation, usage, and troubleshooting documentation first.
+  - name: Security report
+    url: https://github.com/grandakun/dcc-mcp-photoshop/blob/main/SECURITY.md
+    about: Do not disclose vulnerabilities in a public issue.

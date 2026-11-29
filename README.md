@@ -711,6 +711,10 @@ Contributions are especially welcome from those with:
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
+Please follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). For help and
+troubleshooting, see [SUPPORT.md](SUPPORT.md). Report security issues privately
+using [SECURITY.md](SECURITY.md).
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

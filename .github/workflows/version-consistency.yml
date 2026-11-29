@@ -10,7 +10,6 @@ on:
     paths:
       - "Cargo.toml"
       - "pyproject.toml"
-      - ".release-please-manifest.json"
       - "**/__version__.py"
 
 permissions:
@@ -34,7 +33,6 @@ jobs:
       - name: Check version consistency
         run: |
           python - <<'PY'
-          import json
           import sys
           import tomllib
           from pathlib import Path
@@ -42,19 +40,17 @@ jobs:
           errors = []
           warnings = []
 
-          # Read the manifest version (source of truth for release-please)
-          manifest_path = Path(".release-please-manifest.json")
-          if not manifest_path.exists():
-              print("::warning::No .release-please-manifest.json found; skipping version check.")
-              sys.exit(0)
-
-          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-          manifest_version = manifest.get(".")
-          if not manifest_version:
-              print("::error::Missing root package version in .release-please-manifest.json")
+          # pyproject.toml is the source of truth for manual releases.
+          pyproject_path = Path("pyproject.toml")
+          if not pyproject_path.exists():
+              print("::error::pyproject.toml is missing")
               sys.exit(1)
-
-          print(f"Manifest version (source of truth): {manifest_version}")
+          pyproject = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+          expected_version = pyproject.get("project", {}).get("version")
+          if not expected_version:
+              print("::error::Missing pyproject.toml project.version")
+              sys.exit(1)
+          print(f"pyproject.toml version (source of truth): {expected_version}")
 
           # Check Cargo.toml workspace version (if present)
           cargo_path = Path("Cargo.toml")
@@ -62,36 +58,22 @@ jobs:
               cargo = tomllib.loads(cargo_path.read_text(encoding="utf-8"))
               cargo_version = cargo.get("workspace", {}).get("package", {}).get("version")
               if cargo_version is not None:
-                  if cargo_version != manifest_version:
+                  if cargo_version != expected_version:
                       errors.append(
                           f"Cargo.toml workspace.package.version={cargo_version!r} "
-                          f"!= manifest {manifest_version!r}"
+                          f"!= pyproject.toml {expected_version!r}"
                       )
                   else:
                       print(f"  Cargo.toml: {cargo_version} ✓")
-
-          # Check pyproject.toml project version
-          pyproject_path = Path("pyproject.toml")
-          if pyproject_path.exists():
-              pyproject = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
-              py_version = pyproject.get("project", {}).get("version")
-              if py_version is not None:
-                  if py_version != manifest_version:
-                      errors.append(
-                          f"pyproject.toml project.version={py_version!r} "
-                          f"!= manifest {manifest_version!r}"
-                      )
-                  else:
-                      print(f"  pyproject.toml: {py_version} ✓")
 
           # Check sub-package pyproject.toml files
           for sub_pyproject in Path("pkg").glob("*/pyproject.toml") if Path("pkg").exists() else []:
               sub = tomllib.loads(sub_pyproject.read_text(encoding="utf-8"))
               sub_version = sub.get("project", {}).get("version")
               if sub_version is not None:
-                  if sub_version != manifest_version:
+                  if sub_version != expected_version:
                       errors.append(
-                          f"{sub_pyproject}: version={sub_version!r} != manifest {manifest_version!r}"
+                          f"{sub_pyproject}: version={sub_version!r} != pyproject.toml {expected_version!r}"
                       )
                   else:
                       print(f"  {sub_pyproject}: {sub_version} ✓")
@@ -105,9 +87,9 @@ jobs:
               match = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', content)
               if match:
                   file_version = match.group(1)
-                  if file_version != manifest_version:
+                  if file_version != expected_version:
                       warnings.append(
-                          f"{version_py}: __version__={file_version!r} != manifest {manifest_version!r}"
+                          f"{version_py}: __version__={file_version!r} != pyproject.toml {expected_version!r}"
                       )
                   else:
                       print(f"  {version_py}: {file_version} ✓")

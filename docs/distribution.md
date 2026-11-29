@@ -41,8 +41,11 @@ checks.
 
 ## Release process
 
-1. Merge a conventional commit to `main`.
-2. Let release-please update the release PR.
-3. Merge the release PR after CI passes.
+1. Update `pyproject.toml`, `src/dcc_mcp_photoshop/__version__.py`, and
+   `uv.lock` to the same final `X.Y.Z` version. Update `CHANGELOG.md` and the
+   release notes manually when needed.
+2. Merge the release commit to `main` after CI passes.
+3. Create and publish a GitHub Release with a `vX.Y.Z` tag that resolves to the
+   tested commit.
 4. Verify the tag, PyPI artifact, standalone archives, and live broker/bridge
    session independently.

@@ -132,22 +132,15 @@ Requires Python `>=3.8`; the standalone binary and the UXP bridge need no Python
 
 ## Release
 
-- release-please drives versioning from Conventional Commits on `main`.
-- Whether a release is cut at all is a changelog question, not a prefix question: if every
-  commit in the batch lands in a `hidden: true` section the changelog entry is empty, and
-  release-please skips the whole batch — no release pull request, **no version bump**
-  (`strategies/base.ts` logs “No user facing commits found since … - skipping” when
-  `changelogEmpty()` finds only the heading line).
-- This repo overrides `changelog-sections` in `release-please-config.json`: `feat:`, `fix:`, 
-  `perf:`, `refactor:` and `docs:` are **visible**; `style:`, `chore:`, `test:`, `ci:` and
-  `build:` are `hidden: true`. A visible `refactor:` therefore cuts a release.
-- Only once a release *is* cut does the prefix choose the bump. This repo is pre-1.0 and sets
-  `bump-minor-pre-major` and `bump-patch-for-minor-pre-major`, so on `0.x`: breaking → minor
-  and `feat:` → **patch** — not major/minor. Anything else → patch.
-- Use `chore:` when the batch should **not** cut a release; use `docs:` when doc-only work
-  should cut a patch release.
-- Version is mirrored into `pyproject.toml`, `src/dcc_mcp_photoshop/__version__.py`,
-  `README.md`, and `README_zh.md`; do not edit those by hand.
+- Releases are created manually. This repository does not use release-please or a personal
+  access token.
+- Before publishing, update `pyproject.toml`, `src/dcc_mcp_photoshop/__version__.py`, and
+  `uv.lock` to the same final `X.Y.Z` version. Update `CHANGELOG.md` and release notes
+  manually when needed.
+- Run the full CI path, including `python scripts/ci/check_uv_lock.py`, before tagging.
+- Create and publish a GitHub Release with a `vX.Y.Z` tag that resolves to the tested
+  commit. Publishing the release starts artifact validation, PyPI Trusted Publishing, and
+  release-asset attachment.
 
 ## Response language
 
@@ -163,8 +156,8 @@ Requires Python `>=3.8`; the standalone binary and the UXP bridge need no Python
   `OPENAI.md` / `COPILOT.md` / `CODEBUDDY.md` / `.cursorrules` / `.clinerules` /
   `.windsurfrules` at the root. This repo has no `docs/integrations/`; keep any
   vendor-specific notes here.
-- **Don't** hardcode an exact version in tests (`assert __version__ == "X.Y.Z"`)
-  — release-please bumps will break it. Use `>=` or read package metadata.
+- **Don't** hardcode an exact version in tests (`assert __version__ == "X.Y.Z"`).
+  Use `>=` or read package metadata.
 - **Don't** commit build artifacts to the repo root (`dist/`, `build/`,
   `coverage.json`, `*.egg-info`); `vx just clean` removes them.
 - **Don't** add AI-attribution footers to PR bodies or commit messages.

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import stat
 import sys
@@ -105,12 +104,9 @@ def validate(root: Path) -> None:
     editable_root = editable_roots[0]
     if _string(editable_root.get("name"), "editable root name") != ROOT_NAME:
         raise ValueError(f"editable root must be {ROOT_NAME!r}")
-    # The editable root version is deliberately NOT compared against project.version.
-    # release-please owns project.version and bumps it mechanically without
-    # regenerating uv.lock, so a release PR legitimately carries a one-field drift
-    # there. scripts/ci/check_uv_lock_resolution.py keeps `uv lock --check` honest
-    # about every resolved dependency while tolerating exactly that field.
-    _final_version(editable_root.get("version"), "editable root version")
+    editable_root_version = _final_version(editable_root.get("version"), "editable root version")
+    if editable_root_version != project_version:
+        raise ValueError("uv.lock editable root version must match project.version")
 
     locked_by_name: Dict[str, List[Mapping[str, Any]]] = {}
     for package in package_maps:
@@ -148,15 +144,6 @@ def validate(root: Path) -> None:
     core_requires = requires_dist.get("dcc-mcp-core", [])
     if len(core_requires) != 1 or core_requires[0].get("specifier") != CORE_SPECIFIER:
         raise ValueError(f"uv.lock root metadata must require dcc-mcp-core{CORE_SPECIFIER}")
-
-    manifest_path = root / ".release-please-manifest.json"
-    try:
-        manifest = _mapping(json.loads(_read_regular_text(manifest_path, "release manifest")), "release manifest")
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"release manifest is invalid JSON: {exc.__class__.__name__}") from None
-    if _final_version(manifest.get("."), "release manifest root version") != project_version:
-        raise ValueError("release manifest root version must match project.version")
-
 
 def main() -> int:
     try:

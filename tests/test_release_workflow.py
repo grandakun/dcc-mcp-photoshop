@@ -59,11 +59,23 @@ def _release_workflow(path: Path = RELEASE_WORKFLOW) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def test_tagless_dispatch_only_runs_release_please():
-    workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
-    decide = workflow.split("  decide:\n", 1)[1].split("  validate-release-version:\n", 1)[0]
+def test_manual_github_release_replaces_release_please():
+    text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    workflow = _release_workflow()
 
-    assert "inputs.tag_name != ''" in decide
+    assert "release:\n    types: [published]" in text
+    assert "release-please" not in text
+    assert "PERSONAL_ACCESS_TOKEN" not in text
+    assert "release-please" not in workflow["jobs"]
+    assert workflow["jobs"]["publish"]["if"] == "github.event_name == 'release'"
+
+
+def test_manual_release_accepts_annotated_tags_and_branch_targets():
+    text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    assert 'if [ "$TAG_TYPE" = "tag" ]' in text
+    assert 'git/tags/$TAG_SHA' in text
+    assert "target_commitish" not in text
 
 
 def test_download_artifact_by_ids_uses_merge_multiple():

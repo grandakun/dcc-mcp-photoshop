@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import sys
@@ -80,10 +79,8 @@ def test_checked_lock_has_one_current_root_and_reviewed_runtime() -> None:
     core = [package for package in packages if package.get("name") == "dcc-mcp-core"]
 
     assert len(roots) == 1
-    # The root version is intentionally not compared against project.version: release-please
-    # owns project.version and bumps it without regenerating uv.lock. See
-    # test_release_version_bump_keeps_the_lock_contract_valid below.
     assert roots[0]["name"] == "dcc-mcp-photoshop"
+    assert roots[0]["version"] == _toml("pyproject.toml")["project"]["version"]
     assert FINAL_VERSION.fullmatch(roots[0]["version"]) is not None
     assert [package["version"] for package in adobepy] == ["0.12.0"]
     assert len(core) == 1
@@ -115,17 +112,13 @@ def test_lock_resolution_checker_accepts_the_checked_in_metadata() -> None:
 
 
 def _copy_lock_inputs(destination: Path) -> None:
-    for relative in ("pyproject.toml", "uv.lock", ".release-please-manifest.json"):
+    for relative in ("pyproject.toml", "uv.lock"):
         shutil.copy2(ROOT / relative, destination / relative)
 
 
 def _bump_release_version(destination: Path, new_version: str) -> None:
-    """Reproduce release-please's mechanical bump on a copied project.
-
-    release-please rewrites pyproject.toml and .release-please-manifest.json and
-    leaves uv.lock untouched -- that omission is the bug this module guards.
-    """
-    current = json.loads((destination / ".release-please-manifest.json").read_text(encoding="utf-8"))["."]
+    """Reproduce a manual release bump on a copied project."""
+    current = tomllib.loads((destination / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 
     pyproject_path = destination / "pyproject.toml"
     pyproject = pyproject_path.read_text(encoding="utf-8")
@@ -135,16 +128,14 @@ def _bump_release_version(destination: Path, new_version: str) -> None:
         encoding="utf-8",
     )
 
-    manifest_path = destination / ".release-please-manifest.json"
-    manifest_path.write_text(json.dumps({".": new_version}, indent=2) + "\n", encoding="utf-8")
+    lock_path = destination / "uv.lock"
+    lock_path.write_text(
+        normalise_root_version(lock_path.read_text(encoding="utf-8"), new_version),
+        encoding="utf-8",
+    )
 
 
-def test_release_version_bump_keeps_the_lock_contract_valid(tmp_path: Path) -> None:
-    """A release-please version bump must not break the lock contract.
-
-    Guards the regression where the contract demanded uv.lock's editable root
-    version equal project.version, so every release PR failed CI.
-    """
+def test_manual_release_bump_keeps_the_lock_contract_valid(tmp_path: Path) -> None:
     _copy_lock_inputs(tmp_path)
     _bump_release_version(tmp_path, "9.9.9")
 
@@ -152,7 +143,7 @@ def test_release_version_bump_keeps_the_lock_contract_valid(tmp_path: Path) -> N
 
 
 def test_lock_resolution_checker_accepts_a_bumped_release(tmp_path: Path) -> None:
-    """`uv lock --check` must stay green across a release-please version bump."""
+    """`uv lock --check` must stay green across a manual version bump."""
     if shutil.which("uv") is None and not _uv_is_importable():
         pytest.skip("uv is not installed")
 
@@ -240,29 +231,12 @@ def test_lock_checker_rejects_dependency_metadata_drift(tmp_path: Path) -> None:
         validate(tmp_path)
 
 
-def test_lock_checker_rejects_a_manifest_directory(tmp_path: Path) -> None:
+def test_lock_checker_rejects_project_and_uv_lock_version_drift(tmp_path: Path) -> None:
     _copy_lock_inputs(tmp_path)
-    manifest_path = tmp_path / ".release-please-manifest.json"
-    manifest_path.unlink()
-    manifest_path.mkdir()
+    lock_text = (tmp_path / "uv.lock").read_text(encoding="utf-8")
+    (tmp_path / "uv.lock").write_text(normalise_root_version(lock_text, "9.9.9"), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="release manifest must be a non-symlink regular file"):
-        validate(tmp_path)
-
-
-def test_lock_checker_rejects_a_same_bytes_manifest_symlink(tmp_path: Path) -> None:
-    _copy_lock_inputs(tmp_path)
-    manifest_path = tmp_path / ".release-please-manifest.json"
-    manifest_target = tmp_path / "manifest-target.json"
-    shutil.copy2(manifest_path, manifest_target)
-    manifest_path.unlink()
-    try:
-        manifest_path.symlink_to(manifest_target.name)
-    except OSError as exc:  # pragma: no cover - local Windows policy may deny symlink creation
-        pytest.skip(f"file symlinks are unavailable: {exc.__class__.__name__}")
-
-    assert manifest_path.read_bytes() == manifest_target.read_bytes()
-    with pytest.raises(ValueError, match="release manifest must be a non-symlink regular file"):
+    with pytest.raises(ValueError, match="editable root version must match project.version"):
         validate(tmp_path)
 
 
